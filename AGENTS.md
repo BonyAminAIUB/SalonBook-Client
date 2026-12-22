@@ -83,20 +83,32 @@ app/
   page.tsx                  Home (hero, categories, featured services, how it works)
   services/page.tsx         Browse Services (search/category/sort/URL-synced)
   services/[id]/page.tsx    Service details + booking (auth-gated; Suspense + `instant = false`)
-  sign-in/page.tsx          Sign-in (preserves sanitized ?callbackUrl=)
+  sign-in/page.tsx          Sign-in (Stitch split layout, sanitized ?callbackUrl=, Google button)
+  sign-up/page.tsx          Sign-up (Stitch split layout, avatar upload/URL, Google button)
+  auth/google/callback/     Google OAuth token-hash landing + role redirect
+  dashboard/layout.tsx      Customer Dashboard shell (client auth guard + Stitch sidebar)
+  dashboard/page.tsx        Overview (4 stat cards + recent appointments preview)
+  dashboard/appointments/   My Appointments (status filters, details, cancel, Pay Now)
+  dashboard/profile/        My Profile (name, phone, image upload/URL; email/role read-only)
   globals.css               Tailwind v4 theme + Stitch palette tokens
 components/
-  layout/                   Navbar, Footer (shared chrome)
+  layout/                   Navbar (auth-aware), Footer (shared chrome)
   home/                     Home sections
   services/                 ServiceCard, ServicesBrowser, ServicesSkeleton,
                             ServiceDetail, ServiceDetailSkeleton
-  auth/                     SignInForm
+  auth/                     AuthShell, AuthToast, GoogleButton, SignInForm, SignUpForm
+  dashboard/                DashboardShell, OverviewView, AppointmentsView, ProfileView,
+                            AppointmentsTable, AppointmentModals, DashboardStates/Skeleton
   ui/                       shadcn-style primitives
 lib/
   api/http.ts               API_BASE_URL, ApiError, localStorage token, apiRequest (timeout + Bearer)
   api/services.ts           fetchServices, fetchServiceById
-  api/auth.ts               fetchCurrentUser, signIn, signOut
-  api/appointments.ts       fetchAvailability, createAppointment
+  api/auth.ts               fetchCurrentUser, signIn, signUp, signOut, uploadAvatar,
+                            updateProfile, Google URL + post-auth redirect helpers
+  api/appointments.ts       fetchAvailability, createAppointment, fetchMyAppointments,
+                            cancelAppointment, createCheckoutSessionUrl
+  auth-store.ts             useSyncExternalStore auth store (Navbar / dashboard sync)
+  dashboard/format.ts       Date/price/status formatters + initials/first-name helpers
   data/services.ts          Shared service types + static placeholder data still used by the home page (FeaturedServices, ServiceCategories)
 ```
 
@@ -108,20 +120,27 @@ All responses are JSON with a `success` flag; errors look like `{ success: false
 |---|---|---|
 | `GET /api/services` | none | query: `search`, `category`, `sort`, `limit`, `page`; active services only |
 | `GET /api/services/:id` | none | `404` for unknown/malformed Mongo id |
-| `POST /api/auth/register` | none | `{ name, email, password }` → `{ user, token }` |
+| `POST /api/auth/register` | none | `{ name, email, password, image? }` → `{ user, token }`; password needs 6+ chars + upper + lower; customer only |
 | `POST /api/auth/login` | none | `{ email, password }` → `{ user, token }` (also sets `salonbook_token` httpOnly cookie) |
-| `GET /api/auth/me` | Bearer/cookie | `{ success, user }` |
+| `GET /api/auth/me` | Bearer/cookie | `{ success, user }`; user includes `phone` and `image` |
+| `PATCH /api/auth/profile` | Bearer/cookie | `{ name, phone?, image? }` → `{ user }`; only name/phone/image writable (never role/isBlocked) |
 | `POST /api/auth/logout` | Bearer/cookie | clears cookie |
+| `POST /api/auth/upload-avatar` | none | `{ image: dataUrl }` (≤5 MB) → `{ url }` via ImgBB (`IMGBB_API_KEY`); `503 UPLOAD_NOT_CONFIGURED` when unset |
+| `GET /api/auth/google` → `/callback` | none | Google OAuth2; redirects to `/auth/google/callback#token=…&callbackUrl=…` on success or `?oauthError=` on failure |
 | `GET /api/appointments/availability?date=YYYY-MM-DD` | none | `{ date, slots: [{ slot, bookedCount, available }], bookedSlots }`; 7 fixed slots |
 | `POST /api/appointments` | customer | `{ serviceId, appointmentDate, timeSlot, notes? }` → `201 { appointment }` |
-| `GET /api/appointments/mine` | Bearer/cookie | current user's appointments |
+| `GET /api/appointments/mine` | Bearer/cookie | `{ success, count, appointments }` newest request first; includes `serviceCategory`/`serviceImage` |
+| `PATCH /api/appointments/:id/cancel` | customer | own PENDING only → `{ appointment }`; `409 NOT_CANCELLABLE` otherwise; frees slot |
+| `POST /api/appointments/:id/checkout` | customer | own CONFIRMED + UNPAID only → `{ sessionId, url }` Stripe Checkout; `503 STRIPE_NOT_CONFIGURED`, `409 PAYMENT_NOT_AVAILABLE`/`ALREADY_PAID` |
 
-Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "unpaid"` (Stripe handled later), price/duration snapshotted from the service. Error codes to handle: `VALIDATION` (400), `UNAUTHENTICATED` (401), `ADMIN_FORBIDDEN` / `BLOCKED` (403), `SLOT_TAKEN` / `SERVICE_UNAVAILABLE` (409). Cancelled appointments free their slot; duplicate date+slot is race-safe via a unique index.
+Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "unpaid"`, price/duration snapshotted from the service. Error codes to handle: `VALIDATION` (400), `UNAUTHENTICATED` (401), `ADMIN_FORBIDDEN` / `BLOCKED` (403), `SLOT_TAKEN` / `SERVICE_UNAVAILABLE` / `NOT_CANCELLABLE` / `PAYMENT_NOT_AVAILABLE` / `ALREADY_PAID` (409), `UPLOAD_NOT_CONFIGURED` / `STRIPE_NOT_CONFIGURED` (503). Cancelled appointments free their slot; duplicate date+slot is race-safe via a unique index.
 
 ## Auth & Route Protection
 
 - JWT is kept in `localStorage` under `salonbook_auth_token` and sent as `Authorization: Bearer <token>`. The httpOnly cookie is a fallback for same-origin/credentialed calls.
 - There is no server-side session in Next (client-side guard only): protected pages check `getAuthToken()`, validate with `fetchCurrentUser()`, and on failure `router.replace('/sign-in?callbackUrl=<path+search>')`. `callbackUrl` is restricted to same-site relative paths in `SignInForm`.
+- Post-auth redirects: admin → `/admin/dashboard`; customer → sanitized `callbackUrl` or `/dashboard`.
+- Customer Dashboard routes (`/dashboard`, `/dashboard/appointments`, `/dashboard/profile`) share `DashboardShell`: unauthenticated → `/sign-in?callbackUrl=…`, admin → `/admin/dashboard`, `isBlocked` → blocked screen (children never render). Data pages call `GET /api/appointments/mine`; Cancel is shown for PENDING only (with confirmation dialog) and Pay Now for CONFIRMED + UNPAID only.
 - Role behavior: `user.role === 'admin'` → details visible, booking disabled with notice *"Admins cannot submit customer appointment requests."*; `user.isBlocked === true` → blocked notice, booking disabled; inactive service → unavailable notice/badge, booking disabled.
 - Demo dev accounts (password `secret123`, seeded manually in the dev DB): `customer@salonbook.dev`, `admin@salonbook.dev`, `blocked@salonbook.dev`.
 
@@ -142,8 +161,8 @@ Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "
 
 ## Known Gaps / Follow-ups
 
-- `/sign-up` page doesn't exist yet (Navbar links to it) though `POST /api/auth/register` is ready.
-- `/dashboard/appointments` doesn't exist yet; the booking success banner links to it (`GET /api/appointments/mine` is ready).
+- `/admin/dashboard` doesn't exist yet (admin redirects and Navbar links point there).
+- Server `.env` needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (optional `GOOGLE_REDIRECT_URI`) and `IMGBB_API_KEY` for Google OAuth and avatar uploads; otherwise the UI shows clear toasts and Image URL still works.
 - Stitch placeholder image URLs still need replacing with ImgBB URLs in `../salonbook-server/src/seed/services.seed.js`.
-- Stripe checkout/payment flow is not built; bookings remain "Pending (Unpaid)" by design.
+- Stripe Checkout session creation is wired (Pay Now → hosted checkout → returns with `?checkout=success|cancelled`), but there is no Stripe webhook/verification endpoint yet, so `paymentStatus` won't flip to `paid` automatically until one is added (`STRIPE_WEBHOOK_SECRET` is reserved).
 - "What's Included" from the Stitch detail mockup is omitted (no backend field for it).

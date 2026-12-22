@@ -13,6 +13,7 @@ export type AuthUser = {
   id: string;
   name: string;
   email: string;
+  phone?: string | null;
   image?: string | null;
   role: "customer" | "admin";
   isBlocked: boolean;
@@ -22,6 +23,12 @@ export type RegisterInput = {
   name: string;
   email: string;
   password: string;
+  image?: string | null;
+};
+
+export type ProfileUpdateInput = {
+  name: string;
+  phone?: string;
   image?: string | null;
 };
 
@@ -110,6 +117,21 @@ export async function uploadAvatar(dataUrl: string): Promise<string> {
     throw new ApiError("We couldn't upload your image. Please try again or paste an image URL.");
   }
   return data.url;
+}
+
+/** PATCH /api/auth/profile — updates own name/phone/image and syncs the auth store. */
+export async function updateProfile(input: ProfileUpdateInput): Promise<AuthUser> {
+  const data = await apiRequest<{ success?: boolean; user?: AuthUser }>("/api/auth/profile", {
+    method: "PATCH",
+    body: input,
+  });
+
+  if (!data?.success || !data.user) {
+    throw new ApiError("We couldn't update your profile. Please try again.");
+  }
+
+  setAuthUser(data.user);
+  return data.user;
 }
 
 /** Clear the local session and best-effort invalidate it server-side. */
