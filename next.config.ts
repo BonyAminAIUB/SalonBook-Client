@@ -7,6 +7,15 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  images: {
+    // Service photos are stored on external hosts (Google Stitch placeholders today,
+    // ImgBB once the seed images are swapped).
+    remotePatterns: [
+      { protocol: "https", hostname: "lh3.googleusercontent.com", pathname: "/**" },
+      { protocol: "https", hostname: "i.ibb.com", pathname: "/**" },
+      { protocol: "https", hostname: "i.imgur.com", pathname: "/**" },
+    ],
+  },
   turbopack: {
     rules: {
       "*.css": {

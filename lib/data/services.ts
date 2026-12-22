@@ -1,8 +1,9 @@
 /**
- * Static placeholder data for the home page.
- * TODO (next task): replace with real data fetched from the SalonBook REST API (MongoDB).
+ * Shared service shape used by the static home page data and by the
+ * `/services` catalog (which fetches the same fields from the SalonBook API).
  */
-export type Service = {
+export type ServiceCardData = {
+  /** Mongo `_id` for API services, slug for the static home page data. */
   id: string;
   serviceName: string;
   category: string;
@@ -10,6 +11,13 @@ export type Service = {
   duration: number; // minutes
   description: string;
   image: string;
+};
+
+/**
+ * Static placeholder data for the home page.
+ * TODO (next task): replace with real data fetched from the SalonBook REST API (MongoDB).
+ */
+export type Service = ServiceCardData & {
   status: "active" | "inactive";
 };
 

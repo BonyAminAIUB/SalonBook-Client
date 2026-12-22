@@ -10,6 +10,9 @@
   --font-sans: var(--font-inter);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-serif);
+  /* SalonBook design-system body/label face (Plus Jakarta Sans) */
+  --font-body: var(--font-jakarta);
+  --font-label: var(--font-jakarta);
   --color-cream: #f9f6f0;
   --color-sand: #f1e9df;
   --color-ink: #221d1a;
