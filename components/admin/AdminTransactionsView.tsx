@@ -136,7 +136,7 @@ export default function AdminTransactionsView() {
           {!transactions || transactions.length === 0 ? (
             <AdminEmptyState
               title="No transactions yet"
-              message="Pending payment attempts appear here when a customer starts Stripe Checkout. A transaction is marked paid only after Stripe's verified webhook confirms the payment."
+              message="Transactions appear here only after Stripe's verified webhook confirms a payment or reports a failed or expired Checkout Session."
               icon={<ReceiptText className="h-7 w-7" aria-hidden="true" />}
             />
           ) : (
