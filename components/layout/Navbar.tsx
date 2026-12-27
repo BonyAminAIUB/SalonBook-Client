@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { Menu, Sparkles, X } from "lucide-react";
 import ProfileMenu from "@/components/layout/ProfileMenu";
 import { fetchCurrentUser } from "@/lib/api/auth";
-import { ApiError, clearAuthToken, getAuthToken } from "@/lib/api/http";
+import { ApiError, AUTH_TOKEN_KEY, clearAuthToken, getAuthToken } from "@/lib/api/http";
 import { setAuthUser, useAuthUser } from "@/lib/auth-store";
 
 const navLinks = [
@@ -19,28 +19,41 @@ export default function Navbar() {
   const pathname = usePathname();
   const user = useAuthUser();
 
-  // Hydrate the shared auth store from the stored token on page load.
+  // Hydrate the shared auth store on load and keep it in sync across tabs.
   useEffect(() => {
     let active = true;
-    if (!getAuthToken()) {
-      setAuthUser(null);
-      return;
-    }
 
-    fetchCurrentUser()
-      .then((current) => {
-        if (active) setAuthUser(current);
-      })
-      .catch((error) => {
-        if (!active) return;
-        if (error instanceof ApiError && error.status === 401) {
-          clearAuthToken();
-        }
+    const syncFromStorage = () => {
+      if (!getAuthToken()) {
         setAuthUser(null);
-      });
+        return;
+      }
+
+      fetchCurrentUser()
+        .then((current) => {
+          if (active) setAuthUser(current);
+        })
+        .catch((error) => {
+          if (!active) return;
+          if (error instanceof ApiError && error.status === 401) {
+            clearAuthToken();
+          }
+          setAuthUser(null);
+        });
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === AUTH_TOKEN_KEY) {
+        syncFromStorage();
+      }
+    };
+
+    syncFromStorage();
+    window.addEventListener("storage", handleStorage);
 
     return () => {
       active = false;
+      window.removeEventListener("storage", handleStorage);
     };
   }, []);
 
