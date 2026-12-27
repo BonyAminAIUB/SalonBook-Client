@@ -25,7 +25,6 @@ export default function FeaturedServices() {
 
     (async () => {
       try {
-        setError(null);
         const list = await fetchServices(
           { status: "active" },
           { signal: controller.signal }
