@@ -12,8 +12,6 @@ const API_BASE_URL = (process.env.NEXT_PUBLIC_SERVER_URL || DEFAULT_BASE_URL).re
 );
 
 export type ServiceListQuery = {
-  /** Defaults to `active` — the catalog only ever shows active services. */
-  status?: "active" | "inactive" | "all";
   search?: string;
   /** Display name ("Makeup") or slug ("makeup"). */
   category?: string | null;
@@ -31,8 +29,8 @@ export class ServicesApiError extends Error {
 }
 
 export function buildServicesUrl(query: ServiceListQuery = {}): string {
+  // `GET /api/services` is the public catalog and always returns active services.
   const params = new URLSearchParams();
-  params.set("status", query.status ?? "active");
   if (query.search?.trim()) params.set("search", query.search.trim());
   if (query.category) params.set("category", query.category);
   if (query.sort && query.sort !== "default") params.set("sort", query.sort);

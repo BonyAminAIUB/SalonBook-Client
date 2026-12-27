@@ -156,7 +156,7 @@ export default function ServicesBrowser() {
       try {
         setError(null);
         const list = await fetchServices(
-          { status: "active", search, category, sort },
+          { search, category, sort },
           { signal: controller.signal }
         );
         if (!active) return;
