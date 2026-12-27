@@ -15,6 +15,7 @@ const nextConfig: NextConfig = {
       { protocol: "https", hostname: "i.ibb.co", pathname: "/**" },
       { protocol: "https", hostname: "i.ibb.com", pathname: "/**" },
       { protocol: "https", hostname: "i.imgur.com", pathname: "/**" },
+      { protocol: "https", hostname: "images.pexels.com", pathname: "/**" },
     ],
   },
   turbopack: {
