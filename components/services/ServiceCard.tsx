@@ -16,8 +16,8 @@ export default function ServiceCard({ service }: { service: ServiceCardData }) {
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-xl border border-[#EAE2D8] bg-white shadow-[0_1px_3px_rgba(34,29,26,0.05)] transition-transform duration-200 ease-[cubic-bezier(0.2,0,0,1)] hover:-translate-y-0.5">
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#F3ECE3]">
-        {imageFailed ? (
-          // Placeholder shown when the remote photo cannot be loaded
+        {imageFailed || !service.image ? (
+          // Placeholder shown when the remote photo is missing or cannot be loaded
           // (the temporary Stitch URLs are login-gated — swap in ImgBB links).
           <div
             role="img"

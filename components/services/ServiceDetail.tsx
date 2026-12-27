@@ -506,8 +506,8 @@ export default function ServiceDetail({ serviceId }: { serviceId: string }) {
             <div className="flex flex-col gap-6 lg:col-span-7">
               {/* Service image (16:10, object-cover) */}
               <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#EAE2D8] bg-[#F3ECE3] shadow-[0_1px_3px_rgba(34,29,26,0.05)]">
-                {imageFailed ? (
-                  // Placeholder when the remote photo can't load (temporary Stitch URLs).
+                {imageFailed || !service.image ? (
+                  // Placeholder when the remote photo is missing or can't load (temporary Stitch URLs).
                   <div
                     role="img"
                     aria-label={service.serviceName}
