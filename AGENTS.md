@@ -90,6 +90,18 @@ app/
   dashboard/page.tsx        Overview (4 stat cards + recent appointments preview)
   dashboard/appointments/   My Appointments (status filters, details, cancel, Pay Now)
   dashboard/profile/        My Profile (name, phone, image upload/URL; email/role read-only)
+  admin/layout.tsx          Admin Dashboard shell (admin-only guard + Stitch sidebar/drawer)
+  admin/page.tsx            Redirects to /admin/dashboard
+  admin/dashboard/          Overview (6 live KPI cards + recent appointments preview)
+  admin/services/           Manage Services (edit, delete, activate/deactivate)
+  admin/services/add/       Add Service (upload-only image via server ImgBB endpoint)
+  admin/services/[id]/edit/ Update Service (Suspense + `instant = false`)
+  admin/appointments/       Manage Appointments (filters, confirm, cancel, details)
+  admin/users/              Manage Users (customer list, details modal, block/unblock)
+  admin/transactions/       Transactions (read-only Stripe payment log, no mark-paid)
+  admin/profile/            My Profile (reuses customer ProfileEditor)
+  payment/success/          Stripe Checkout success landing (read-only; webhook owns paid status)
+  payment/cancel/           Stripe Checkout cancel landing (retry checkout / back to appointments)
   globals.css               Tailwind v4 theme + Stitch palette tokens
 components/
   layout/                   Navbar (auth-aware), Footer (shared chrome)
@@ -99,6 +111,11 @@ components/
   auth/                     AuthShell, AuthToast, GoogleButton, SignInForm, SignUpForm
   dashboard/                DashboardShell, OverviewView, AppointmentsView, ProfileView,
                             AppointmentsTable, AppointmentModals, DashboardStates/Skeleton
+  admin/                    AdminShell, AdminOverviewView, AdminServicesView,
+                            AdminServiceFormView, AdminAppointmentsView, AdminUsersView,
+                            AdminTransactionsView, AdminProfileView, AdminAppointmentsTable,
+                            AdminModals, AdminStates, AdminSkeletons, admin hooks
+  payment/                  PaymentSuccessCard, PaymentCancelCard, PaymentResultSkeleton
   ui/                       shadcn-style primitives
 lib/
   api/http.ts               API_BASE_URL, ApiError, localStorage token, apiRequest (timeout + Bearer)
@@ -107,6 +124,10 @@ lib/
                             updateProfile, Google URL + post-auth redirect helpers
   api/appointments.ts       fetchAvailability, createAppointment, fetchMyAppointments,
                             cancelAppointment, createCheckoutSessionUrl
+  api/admin.ts              fetchAdminStats, admin service CRUD + status, uploadServiceImage,
+                            admin appointments confirm/cancel, customers block/unblock,
+                            fetchAdminTransactions
+  admin/auth-redirect.ts    redirectIfAdminAuthError (401 -> sign-in, 403 ADMIN_REQUIRED -> /dashboard)
   auth-store.ts             useSyncExternalStore auth store (Navbar / dashboard sync)
   dashboard/format.ts       Date/price/status formatters + initials/first-name helpers
   data/services.ts          Shared service types + static placeholder data still used by the home page (FeaturedServices, ServiceCategories)
@@ -125,15 +146,29 @@ All responses are JSON with a `success` flag; errors look like `{ success: false
 | `GET /api/auth/me` | Bearer/cookie | `{ success, user }`; user includes `phone` and `image` |
 | `PATCH /api/auth/profile` | Bearer/cookie | `{ name, phone?, image? }` → `{ user }`; only name/phone/image writable (never role/isBlocked) |
 | `POST /api/auth/logout` | Bearer/cookie | clears cookie |
-| `POST /api/auth/upload-avatar` | none | `{ image: dataUrl }` (≤5 MB) → `{ url }` via ImgBB (`IMGBB_API_KEY`); `503 UPLOAD_NOT_CONFIGURED` when unset |
+| `POST /api/auth/upload-avatar` | none | `{ image: dataUrl }` (≤5 MB) → `{ url }` via ImgBB (`IMGBB_API_KEY`); `503 UPLOAD_NOT_CONFIGURED` when unset; also used for admin service image uploads |
 | `GET /api/auth/google` → `/callback` | none | Google OAuth2; redirects to `/auth/google/callback#token=…&callbackUrl=…` on success or `?oauthError=` on failure |
 | `GET /api/appointments/availability?date=YYYY-MM-DD` | none | `{ date, slots: [{ slot, bookedCount, available }], bookedSlots }`; 7 fixed slots |
 | `POST /api/appointments` | customer | `{ serviceId, appointmentDate, timeSlot, notes? }` → `201 { appointment }` |
 | `GET /api/appointments/mine` | Bearer/cookie | `{ success, count, appointments }` newest request first; includes `serviceCategory`/`serviceImage` |
 | `PATCH /api/appointments/:id/cancel` | customer | own PENDING only → `{ appointment }`; `409 NOT_CANCELLABLE` otherwise; frees slot |
-| `POST /api/appointments/:id/checkout` | customer | own CONFIRMED + UNPAID only → `{ sessionId, url }` Stripe Checkout; `503 STRIPE_NOT_CONFIGURED`, `409 PAYMENT_NOT_AVAILABLE`/`ALREADY_PAID` |
+| `POST /api/appointments/:id/checkout` | customer | own CONFIRMED + UNPAID only → `{ sessionId, url }` Stripe Checkout; records a pending transaction; returns to `/payment/success?session_id=…` / `/payment/cancel?appointment_id=…`; `503 STRIPE_NOT_CONFIGURED`, `409 PAYMENT_NOT_AVAILABLE`/`ALREADY_PAID` |
+| `POST /api/payments/webhook` | Stripe signature | raw-body endpoint mounted before `express.json`; verifies `Stripe-Signature` with `STRIPE_WEBHOOK_SECRET`; `checkout.session.completed` + `async_payment_succeeded` mark appointment `paymentStatus: "paid"` and transaction `paid`; `expired`/`async_payment_failed`/`charge.refunded` update statuses; `503 WEBHOOK_NOT_CONFIGURED` when secret unset |
+| `GET /api/admin/stats` | admin | 6 KPI counts: `registeredCustomers`, `activeServices`, `totalRequests`, `pendingAppointments`, `confirmedAppointments`, `successfulPayments` |
+| `GET /api/admin/services` | admin | all services (active + inactive) |
+| `POST /api/admin/services` | admin | create service; requires name, valid category, description, image, `price > 0`, `duration > 0`, status `active`/`inactive` (default active) |
+| `GET /api/admin/services/:id` | admin | single service for edit form; `404 NOT_FOUND` |
+| `PATCH /api/admin/services/:id` | admin | update all editable service fields; `400 VALIDATION` |
+| `PATCH /api/admin/services/:id/status` | admin | `{ status: "active" \| "inactive" }` activate/deactivate toggle |
+| `DELETE /api/admin/services/:id` | admin | permanently deletes a service |
+| `GET /api/admin/appointments` | admin | all appointments newest first; includes customer name/email/phone + service info |
+| `PATCH /api/admin/appointments/:id/confirm` | admin | PENDING only → CONFIRMED; `409 NOT_CONFIRMABLE` otherwise |
+| `PATCH /api/admin/appointments/:id/cancel` | admin | PENDING/CONFIRMED → CANCELLED; `409 NOT_CANCELLABLE` otherwise; frees slot |
+| `GET /api/admin/users` | admin | registered customers (`role: "customer"`) with `appointmentCount` |
+| `PATCH /api/admin/users/:id/block` | admin | `{ isBlocked: boolean }` block/unblock a customer; admin accounts cannot be blocked (`403 ADMIN_FORBIDDEN`) |
+| `GET /api/admin/transactions` | admin | read-only Stripe payment log (newest first; `transactions` collection) |
 
-Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "unpaid"`, price/duration snapshotted from the service. Error codes to handle: `VALIDATION` (400), `UNAUTHENTICATED` (401), `ADMIN_FORBIDDEN` / `BLOCKED` (403), `SLOT_TAKEN` / `SERVICE_UNAVAILABLE` / `NOT_CANCELLABLE` / `PAYMENT_NOT_AVAILABLE` / `ALREADY_PAID` (409), `UPLOAD_NOT_CONFIGURED` / `STRIPE_NOT_CONFIGURED` (503). Cancelled appointments free their slot; duplicate date+slot is race-safe via a unique index.
+Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "unpaid"`, price/duration snapshotted from the service. Error codes to handle: `VALIDATION` (400), `UNAUTHENTICATED` (401), `ADMIN_REQUIRED` (403, customer hitting `/api/admin/*`), `ADMIN_FORBIDDEN` / `BLOCKED` (403), `SLOT_TAKEN` / `SERVICE_UNAVAILABLE` / `NOT_CANCELLABLE` / `NOT_CONFIRMABLE` / `PAYMENT_NOT_AVAILABLE` / `ALREADY_PAID` / `NOT_FOUND` (409/404), `UPLOAD_NOT_CONFIGURED` / `STRIPE_NOT_CONFIGURED` / `WEBHOOK_NOT_CONFIGURED` (503). Cancelled appointments free their slot; duplicate date+slot is race-safe via a unique index.
 
 ## Auth & Route Protection
 
@@ -141,7 +176,10 @@ Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "
 - There is no server-side session in Next (client-side guard only): protected pages check `getAuthToken()`, validate with `fetchCurrentUser()`, and on failure `router.replace('/sign-in?callbackUrl=<path+search>')`. `callbackUrl` is restricted to same-site relative paths in `SignInForm`.
 - Post-auth redirects: admin → `/admin/dashboard`; customer → sanitized `callbackUrl` or `/dashboard`.
 - Customer Dashboard routes (`/dashboard`, `/dashboard/appointments`, `/dashboard/profile`) share `DashboardShell`: unauthenticated → `/sign-in?callbackUrl=…`, admin → `/admin/dashboard`, `isBlocked` → blocked screen (children never render). Data pages call `GET /api/appointments/mine`; Cancel is shown for PENDING only (with confirmation dialog) and Pay Now for CONFIRMED + UNPAID only.
+- Admin Dashboard routes (`/admin/dashboard`, `/admin/services`, `/admin/services/add`, `/admin/services/[id]/edit`, `/admin/appointments`, `/admin/users`, `/admin/transactions`, `/admin/profile`) share `AdminShell`: unauthenticated/401 → `/sign-in?callbackUrl=…`, customers (`role !== "admin"`) → `/dashboard`. Layout and pages set `instant = false`; `AdminServicesView` reads `?created=1`/`?updated=1` toasts inside `<Suspense>`. Admin API failures redirect via `redirectIfAdminAuthError` (401 → sign-in, 403 `ADMIN_REQUIRED` → `/dashboard`).
+- Admin behaviors: Overview has 6 live KPI cards + recent appointments preview; Manage Services lists active + inactive services with Edit, Delete (confirmation dialog) and Activate/Deactivate; Add/Update Service image is upload-only via `/api/auth/upload-avatar` (ImgBB, no URL input); Manage Appointments offers Confirm (PENDING only), Cancel (PENDING/CONFIRMED with confirmation) and Details; Manage Users offers Details and Block/Unblock; Transactions is read-only (never marks paid manually); My Profile reuses the customer `ProfileEditor`.
 - Role behavior: `user.role === 'admin'` → details visible, booking disabled with notice *"Admins cannot submit customer appointment requests."*; `user.isBlocked === true` → blocked notice, booking disabled; inactive service → unavailable notice/badge, booking disabled.
+- Payment result pages: `/payment/success` shows a read-only confirmation card (links to `/dashboard/appointments`) and never changes payment status from the client; `/payment/cancel` offers Retry Payment (starts a fresh Stripe Checkout for `appointment_id` when signed in) and a back-to-appointments link.
 - Demo dev accounts (password `secret123`, seeded manually in the dev DB): `customer@salonbook.dev`, `admin@salonbook.dev`, `blocked@salonbook.dev`.
 
 ## Design System (Google Stitch mockups)
@@ -161,8 +199,8 @@ Server-side appointment rules: created as `status: "pending"`, `paymentStatus: "
 
 ## Known Gaps / Follow-ups
 
-- `/admin/dashboard` doesn't exist yet (admin redirects and Navbar links point there).
-- Server `.env` needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (optional `GOOGLE_REDIRECT_URI`) and `IMGBB_API_KEY` for Google OAuth and avatar uploads; otherwise the UI shows clear toasts and Image URL still works.
+- Server `.env` needs `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` (optional `GOOGLE_REDIRECT_URI`) and `IMGBB_API_KEY` for Google OAuth and avatar/service image uploads; otherwise the UI shows clear toasts (customer profile also has Image URL, while admin service images are upload-only and will show the backend `UPLOAD_NOT_CONFIGURED` message until the key is set).
 - Stitch placeholder image URLs still need replacing with ImgBB URLs in `../salonbook-server/src/seed/services.seed.js`.
-- Stripe Checkout session creation is wired (Pay Now → hosted checkout → returns with `?checkout=success|cancelled`), but there is no Stripe webhook/verification endpoint yet, so `paymentStatus` won't flip to `paid` automatically until one is added (`STRIPE_WEBHOOK_SECRET` is reserved).
+- Stripe webhook handler is implemented (`POST /api/payments/webhook` with raw body + `Stripe-Signature` verification), but it requires `STRIPE_WEBHOOK_SECRET` in the server env and forwarding from Stripe (e.g. `stripe listen --forward-to localhost:8000/api/payments/webhook`); until configured, checkout returns `503 WEBHOOK_NOT_CONFIGURED` and Transactions only shows pending rows. Checkout now redirects to `/payment/success` and `/payment/cancel`.
+- Transactions are recorded when a Checkout Session is created (pending) and updated by the webhook; there is no webhook event-id deduplication collection yet (updates are idempotent upserts by `stripeSessionId`/`paymentIntentId`).
 - "What's Included" from the Stitch detail mockup is omitted (no backend field for it).

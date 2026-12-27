@@ -11,7 +11,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { ApiError, clearAuthToken } from "@/lib/api/http";
-import { updateProfile, uploadAvatar } from "@/lib/api/auth";
+import { updateProfile, uploadAvatar, type AuthUser } from "@/lib/api/auth";
 import { setAuthUser } from "@/lib/auth-store";
 import AuthToast, { type ToastMessage } from "@/components/auth/AuthToast";
 import { useDashboardUser } from "./DashboardShell";
@@ -33,10 +33,18 @@ const errorClass = "font-body text-xs leading-4 text-[#BA1A1A]";
 const PHONE_PATTERN = /^[+()\-.\s\d]{7,30}$/;
 const IMAGE_URL_PATTERN = /^https?:\/\/\S+$/i;
 
-/** Customer Dashboard → My Profile: edit name, phone and profile image only. */
-export default function ProfileView() {
+/**
+ * Shared self-profile form (name, phone, profile image only — role/isBlocked
+ * are never editable). Reused by the Customer Dashboard and Admin Profile.
+ */
+export function ProfileEditor({
+  user,
+  signInCallback = "/dashboard/profile",
+}: {
+  user: AuthUser;
+  signInCallback?: string;
+}) {
   const router = useRouter();
-  const user = useDashboardUser();
   const savedImage = user.image ?? null;
 
   const [name, setName] = useState(user.name ?? "");
@@ -195,7 +203,7 @@ export default function ProfileView() {
         if (error.status === 401) {
           clearAuthToken();
           setAuthUser(null);
-          router.replace("/sign-in?callbackUrl=%2Fdashboard%2Fprofile");
+          router.replace(`/sign-in?callbackUrl=${encodeURIComponent(signInCallback)}`);
           return;
         }
         if (error.errors) {
@@ -476,4 +484,10 @@ export default function ProfileView() {
       <AuthToast toast={toast} onDismiss={dismissToast} />
     </>
   );
+}
+
+/** Customer Dashboard → My Profile: edit name, phone and profile image only. */
+export default function ProfileView() {
+  const user = useDashboardUser();
+  return <ProfileEditor user={user} signInCallback="/dashboard/profile" />;
 }
